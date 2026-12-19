@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Intel Metal fork <intel-metal@localhost>
+Date: Sat, 19 Dec 2026 17:21:18 +0530
+Subject: metal: support the MacBookPro11,5 Radeon and legacy Metal compile options
+
+diff --git a/src/common/apple_platform_utils.mm b/src/common/apple_platform_utils.mm
+index 635abb6f2f9040e6efa8488beac7ebf0822a6906..560e6fb2e83171bb63bff88b217bfc5380e9d1be 100644
+--- a/src/common/apple_platform_utils.mm
++++ b/src/common/apple_platform_utils.mm
+@@ -40,7 +40,8 @@ bool IsMetalRendererAvailable()
+             {
+                 minVersion = {8, 1};  // MacBook Air (Retina, 13-inch, 2018)
+             }
+-            else if (name == "MacBookPro")
++            // The 2015 dual-GPU model has a Mac2 Radeon. Keep the device checks below.
++            else if (name == "MacBookPro" && fullMachineModel != "MacBookPro11,5")
+             {
+                 minVersion = {13, 1};  // MacBook Pro (13-inch, 2016)
+             }
+diff --git a/src/libANGLE/renderer/metal/mtl_utils.mm b/src/libANGLE/renderer/metal/mtl_utils.mm
+index 6912d1cf0d70fc483a49815be223b7c8f5f7a7b3..e37be624033a4107a624c73f69c77751ce67f4eb 100644
+--- a/src/libANGLE/renderer/metal/mtl_utils.mm
++++ b/src/libANGLE/renderer/metal/mtl_utils.mm
+@@ -909,24 +909,25 @@ static MTLLanguageVersion GetUserSetOrHighestMSLVersion(const MTLLanguageVersion
+         // Mark all positions in VS with attribute invariant as non-optimizable
+         options.get().preserveInvariance = usesInvariance;
+
++        bool useLegacyMath = true;
+ // mathMode and mathFloatingPointFunctions are only available with macOS 15+ and iPhoneOS 18+
+ #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000 || __IPHONE_OS_VERSION_MAX_ALLOWED >= 180000 || \
+     __TV_OS_VERSION_MAX_ALLOWED >= 180000 || TARGET_OS_VISION
+         if (@available(macOS 15.0, iOS 18.0, *))
+         {
+-            if (disableFastMath)
++            // OCLP can restore an older Metal framework on Sequoia.
++            if ([options.get() respondsToSelector:@selector(setMathMode:)] &&
++                [options.get() respondsToSelector:@selector(setMathFloatingPointFunctions:)])
+             {
+-                options.get().mathMode                   = MTLMathModeSafe;
+-                options.get().mathFloatingPointFunctions = MTLMathFloatingPointFunctionsPrecise;
+-            }
+-            else
+-            {
+-                options.get().mathMode                   = MTLMathModeFast;
+-                options.get().mathFloatingPointFunctions = MTLMathFloatingPointFunctionsFast;
++                options.get().mathMode = disableFastMath ? MTLMathModeSafe : MTLMathModeFast;
++                options.get().mathFloatingPointFunctions =
++                    disableFastMath ? MTLMathFloatingPointFunctionsPrecise
++                                    : MTLMathFloatingPointFunctionsFast;
++                useLegacyMath = false;
+             }
+         }
+-        else
+ #endif
++        if (useLegacyMath)
+         {
+             // Suppress `fastMathEnabled` deprecation warnings. The
+             // `fastMathEnabled` property must be used as a fallback in
