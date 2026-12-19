@@ -23,7 +23,10 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(uname -m)" = x86_64
           sysctl hw.logicalcpu hw.memsize
+          sudo xcode-select --switch /Applications/Xcode_26.3.app/Contents/Developer
           xcodebuild -version
+          sdk=$(xcrun --sdk macosx --show-sdk-path)
+          ls "$sdk"/usr/include/DarwinFoundation{1,2,3}.modulemap
           df -h .
           active=$(cd "$(xcode-select -p)/../.." && pwd -P)
           [[ $active == /Applications/Xcode*.app ]]
