@@ -46,11 +46,11 @@ jobs:
           cp macbookpro11_5_metal.patch src/electron/patches/angle/
           echo macbookpro11_5_metal.patch >> src/electron/patches/angle/.patches
           git clone --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git "$RUNNER_TEMP/depot_tools"
-          "$RUNNER_TEMP/depot_tools/ensure_bootstrap"
-          "$RUNNER_TEMP/depot_tools/python-bin/python3" --version
           echo "$RUNNER_TEMP/depot_tools" >> "$GITHUB_PATH"
       - name: Fetch Chromium and apply Electron patches
         run: |
+          "$RUNNER_TEMP/depot_tools/ensure_bootstrap"
+          "$RUNNER_TEMP/depot_tools/python-bin/python3" --version
           gclient config --name src/electron --unmanaged https://github.com/electron/electron.git
           gclient sync --no-history --jobs 8
           git -C src/third_party/angle apply --reverse --check "$GITHUB_WORKSPACE/macbookpro11_5_metal.patch"
