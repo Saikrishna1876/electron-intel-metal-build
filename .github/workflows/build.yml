@@ -5,88 +5,57 @@ permissions:
 concurrency: electron-intel
 
 jobs:
-  build:
-    runs-on: macos-15-intel
-    timeout-minutes: 360
-    defaults:
-      run:
-        shell: bash
-    env:
-      DEPOT_TOOLS_UPDATE: "0"
-      GIT_TERMINAL_PROMPT: "0"
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
-        with:
-          persist-credentials: false
-      - name: Prepare the hosted Intel runner
-        run: |
-          test "$RUNNER_ENVIRONMENT" = github-hosted
-          test "$(uname -m)" = x86_64
-          sysctl hw.logicalcpu hw.memsize
-          sudo xcode-select --switch /Applications/Xcode_26.3.app/Contents/Developer
-          xcodebuild -version
-          sdk=$(xcrun --sdk macosx --show-sdk-path)
-          ls "$sdk"/usr/include/DarwinFoundation{1,2,3}.modulemap
-          df -h .
-          active=$(cd "$(xcode-select -p)/../.." && pwd -P)
-          [[ $active == /Applications/Xcode*.app ]]
-          for app in /Applications/Xcode_*.app; do
-            if [[ -d "$app" && ! -L "$app" && "$app" != "$active" ]]; then
-              sudo rm -rf "$app"
-            fi
-          done
-          sudo rm -rf /Library/Developer/CoreSimulator/Profiles/Runtimes "$HOME/Library/Android/sdk"
-          xcrun --sdk macosx --show-sdk-version
-          df -h .
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
-        with:
-          node-version: 22
-          package-manager-cache: false
-      - name: Stage the patch on upstream Electron v44.12.2
-        run: |
-          git clone --depth 1 --branch v44.12.2 https://github.com/electron/electron.git src/electron
-          test "$(git -C src/electron rev-parse HEAD)" = f220772a59c94256c43f3d22af2e4a72667f6452
-          cp macbookpro11_5_metal.patch src/electron/patches/angle/
-          echo macbookpro11_5_metal.patch >> src/electron/patches/angle/.patches
-          git clone --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git "$RUNNER_TEMP/depot_tools"
-          echo "$RUNNER_TEMP/depot_tools" >> "$GITHUB_PATH"
-      - name: Fetch Chromium and apply Electron patches
-        run: |
-          "$RUNNER_TEMP/depot_tools/ensure_bootstrap"
-          "$RUNNER_TEMP/depot_tools/python-bin/python3" --version
-          gclient config --name src/electron --unmanaged https://github.com/electron/electron.git
-          gclient sync --no-history --jobs 8
-          git -C src/third_party/angle apply --reverse --check "$GITHUB_WORKSPACE/macbookpro11_5_metal.patch"
-          df -h .
-      - name: Compile both patched ANGLE files
-        working-directory: src
-        run: |
-          gn gen out/Testing --args='import("//electron/build/args/testing.gn") target_cpu="x64" symbol_level=0 dcheck_always_on=false'
-          gn outputs out/Testing third_party/angle/src/common/apple_platform_utils.mm \
-            third_party/angle/src/libANGLE/renderer/metal/mtl_utils.mm > "$RUNNER_TEMP/objects"
-          cat "$RUNNER_TEMP/objects"
-          for unit in apple_platform_utils mtl_utils; do
-            awk -F/ -v name="$unit" '$NF ~ ("(^|[.])" name "[.]o$") { matched = 1 } END { exit !matched }' "$RUNNER_TEMP/objects"
-          done
-          xargs autoninja -C out/Testing < "$RUNNER_TEMP/objects"
-      - name: Build full Intel Electron distribution
-        working-directory: src
-        run: |
-          autoninja -C out/Testing electron:electron_dist_zip
-          cd out/Testing
-          unzip -tq dist.zip
-          lipo -verify_arch x86_64 Electron.app/Contents/MacOS/Electron
-          mv dist.zip electron-v44.12.2-darwin-x64-intel-metal.zip
-          shasum -a 256 electron-*.zip > SHA256SUMS
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: electron-v44.12.2-darwin-x64-intel-metal
-          path: |
-            src/out/Testing/electron-*.zip
-            src/out/Testing/SHA256SUMS
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 5
-      - name: Report disk usage
-        if: always()
-        run: df -h .
+  part1:
+    uses: ./.github/workflows/part.yml
+    with:
+      part: 1
+  part2:
+    needs: part1
+    if: needs.part1.outputs.checkpoint != ''
+    uses: ./.github/workflows/part.yml
+    with:
+      part: 2
+      previous: ${{ needs.part1.outputs.checkpoint }}
+  part3:
+    needs: part2
+    if: needs.part2.outputs.checkpoint != ''
+    uses: ./.github/workflows/part.yml
+    with:
+      part: 3
+      previous: ${{ needs.part2.outputs.checkpoint }}
+  part4:
+    needs: part3
+    if: needs.part3.outputs.checkpoint != ''
+    uses: ./.github/workflows/part.yml
+    with:
+      part: 4
+      previous: ${{ needs.part3.outputs.checkpoint }}
+  part5:
+    needs: part4
+    if: needs.part4.outputs.checkpoint != ''
+    uses: ./.github/workflows/part.yml
+    with:
+      part: 5
+      previous: ${{ needs.part4.outputs.checkpoint }}
+  part6:
+    needs: part5
+    if: needs.part5.outputs.checkpoint != ''
+    uses: ./.github/workflows/part.yml
+    with:
+      part: 6
+      previous: ${{ needs.part5.outputs.checkpoint }}
+  part7:
+    needs: part6
+    if: needs.part6.outputs.checkpoint != ''
+    uses: ./.github/workflows/part.yml
+    with:
+      part: 7
+      previous: ${{ needs.part6.outputs.checkpoint }}
+  part8:
+    needs: part7
+    if: needs.part7.outputs.checkpoint != ''
+    uses: ./.github/workflows/part.yml
+    with:
+      part: 8
+      previous: ${{ needs.part7.outputs.checkpoint }}
+      last: true

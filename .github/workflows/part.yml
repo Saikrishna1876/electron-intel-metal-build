@@ -1,0 +1,166 @@
+name: Compile Intel Electron
+on:
+  workflow_call:
+    inputs:
+      part:
+        type: number
+        required: true
+      previous:
+        type: string
+        default: ''
+      last:
+        type: boolean
+        default: false
+    outputs:
+      checkpoint:
+        value: ${{ jobs.build.outputs.checkpoint }}
+permissions:
+  contents: read
+
+jobs:
+  build:
+    outputs:
+      checkpoint: ${{ steps.pack.outputs.name }}
+    runs-on: macos-15-intel
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
+    env:
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 35G
+      DEPOT_TOOLS_UPDATE: "0"
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Prepare the hosted Intel runner
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = x86_64
+          echo "BUILD_DEADLINE=$(( $(date +%s) + 300 * 60 ))" >> "$GITHUB_ENV"
+          echo "CCACHE_DIR=$RUNNER_TEMP/compiler-cache" >> "$GITHUB_ENV"
+          sysctl hw.logicalcpu hw.memsize
+          sudo xcode-select --switch /Applications/Xcode_26.3.app/Contents/Developer
+          xcodebuild -version
+          sdk=$(xcrun --sdk macosx --show-sdk-path)
+          ls "$sdk"/usr/include/DarwinFoundation{1,2,3}.modulemap
+          df -h .
+          active=$(cd "$(xcode-select -p)/../.." && pwd -P)
+          [[ $active == /Applications/Xcode*.app ]]
+          for app in /Applications/Xcode_*.app; do
+            if [[ -d "$app" && ! -L "$app" && "$app" != "$active" ]]; then
+              sudo rm -rf "$app"
+            fi
+          done
+          sudo rm -rf /Library/Developer/CoreSimulator/Profiles/Runtimes "$HOME/Library/Android/sdk"
+          xcrun --sdk macosx --show-sdk-version
+          df -h .
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Install verified Intel ccache
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o ccache.tgz https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-darwin.tar.gz
+          echo 'de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72  ccache.tgz' | shasum -a 256 -c -
+          tar xzf ccache.tgz ccache-4.14.4-darwin/ccache
+          echo "$RUNNER_TEMP/ccache-4.14.4-darwin" >> "$GITHUB_PATH"
+      - name: Stage the patch on upstream Electron v44.12.2
+        run: |
+          git clone --depth 1 --branch v44.12.2 https://github.com/electron/electron.git src/electron
+          test "$(git -C src/electron rev-parse HEAD)" = f220772a59c94256c43f3d22af2e4a72667f6452
+          cp macbookpro11_5_metal.patch src/electron/patches/angle/
+          echo macbookpro11_5_metal.patch >> src/electron/patches/angle/.patches
+          git clone --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git "$RUNNER_TEMP/depot_tools"
+          echo "$RUNNER_TEMP/depot_tools" >> "$GITHUB_PATH"
+      - name: Fetch Chromium and apply Electron patches
+        run: |
+          "$RUNNER_TEMP/depot_tools/ensure_bootstrap"
+          "$RUNNER_TEMP/depot_tools/python-bin/python3" --version
+          gclient config --name src/electron --unmanaged https://github.com/electron/electron.git
+          gclient sync --no-history --jobs 8
+          git -C src/third_party/angle apply --reverse --check "$GITHUB_WORKSPACE/macbookpro11_5_metal.patch"
+          df -h .
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: inputs.previous != ''
+        with:
+          name: ${{ inputs.previous }}
+          path: ${{ runner.temp }}
+      - name: Restore previous compiler results
+        if: inputs.previous != ''
+        working-directory: ${{ runner.temp }}
+        run: |
+          tar xf checkpoint.tar
+          rm checkpoint.tar
+          ccache --show-stats
+          ccache --zero-stats
+      - name: Compile both patched ANGLE files
+        working-directory: src
+        run: |
+          gn gen out/Testing --args='import("//electron/build/args/testing.gn") target_cpu="x64" cc_wrapper="ccache" symbol_level=0 dcheck_always_on=false'
+          gn outputs out/Testing third_party/angle/src/common/apple_platform_utils.mm \
+            third_party/angle/src/libANGLE/renderer/metal/mtl_utils.mm > "$RUNNER_TEMP/objects"
+          cat "$RUNNER_TEMP/objects"
+          for unit in apple_platform_utils mtl_utils; do
+            awk -F/ -v name="$unit" '$NF ~ ("(^|[.])" name "[.]o$") { matched = 1 } END { exit !matched }' "$RUNNER_TEMP/objects"
+          done
+          xargs autoninja -C out/Testing < "$RUNNER_TEMP/objects"
+      - name: Verify reuse after rebuilding ANGLE dependencies
+        if: inputs.previous != ''
+        run: |
+          ccache --show-stats
+          ccache --print-stats | awk '$1 == "direct_cache_hit" || $1 == "preprocessed_cache_hit" { hits += $2 } END { exit !hits }'
+      - name: Compile until complete or time to checkpoint
+        id: compile
+        working-directory: src
+        env:
+          PART: ${{ inputs.part }}
+        run: python3 ../compile.py
+      - name: Summarize compiler cache
+        if: always() && steps.compile.outcome != 'skipped'
+        run: ccache --show-stats | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Save compiler results
+        id: pack
+        if: steps.compile.outputs.resume == 'yes'
+        working-directory: ${{ runner.temp }}
+        run: |
+          tar cf checkpoint.tar --exclude compiler-cache/tmp compiler-cache
+          echo "name=compiler-${{ inputs.part }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: steps.pack.outputs.name != ''
+        with:
+          name: ${{ steps.pack.outputs.name }}
+          path: ${{ runner.temp }}/checkpoint.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+      - name: Report exhausted build budget
+        if: inputs.last && steps.pack.outputs.name != ''
+        run: |
+          echo "::error::Last runner saved a checkpoint but the build is unfinished"
+          exit 1
+      - name: Verify Intel distribution
+        if: steps.compile.outputs.resume != 'yes'
+        working-directory: src
+        run: |
+          cd out/Testing
+          unzip -tq dist.zip
+          lipo -verify_arch x86_64 Electron.app/Contents/MacOS/Electron
+          mv dist.zip electron-v44.12.2-darwin-x64-intel-metal.zip
+          shasum -a 256 electron-*.zip > SHA256SUMS
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: steps.compile.outputs.resume != 'yes'
+        with:
+          name: electron-v44.12.2-darwin-x64-intel-metal
+          path: |
+            src/out/Testing/electron-*.zip
+            src/out/Testing/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+      - name: Report disk usage
+        if: always()
+        run: df -h .
