@@ -6,9 +6,8 @@ import time
 
 
 def main():
-    part = int(os.environ["PART"])
     seconds = int(os.environ["BUILD_DEADLINE"]) - time.time()
-    if part == 1:
+    if os.environ["WARMUP"] == "true":
         seconds = min(seconds, 15 * 60)  # Test a real handoff early.
     if seconds <= 0:
         raise SystemExit("No compile time left after setup")

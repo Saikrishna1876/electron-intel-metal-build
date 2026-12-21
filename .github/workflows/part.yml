@@ -5,6 +5,9 @@ on:
       part:
         type: number
         required: true
+      source_run:
+        type: string
+        default: ''
       previous:
         type: string
         default: ''
@@ -16,6 +19,7 @@ on:
         value: ${{ jobs.build.outputs.checkpoint }}
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
@@ -35,6 +39,17 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
           persist-credentials: false
+      - name: Verify source of external checkpoint
+        if: inputs.source_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+        run: |
+          [[ "$SOURCE_RUN" =~ ^[1-9][0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" |
+            jq -e '.event == "workflow_dispatch" and .path == ".github/workflows/build.yml"
+              and .head_branch == "main" and .head_repository.full_name == env.GITHUB_REPOSITORY
+              and .status == "completed"'
       - name: Prepare the hosted Intel runner
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
@@ -88,6 +103,9 @@ jobs:
         if: inputs.previous != ''
         with:
           name: ${{ inputs.previous }}
+          github-token: ${{ inputs.source_run && github.token || '' }}
+          run-id: ${{ inputs.source_run || github.run_id }}
+          digest-mismatch: error
           path: ${{ runner.temp }}
       - name: Restore previous compiler results
         if: inputs.previous != ''
@@ -117,7 +135,7 @@ jobs:
         id: compile
         working-directory: src
         env:
-          PART: ${{ inputs.part }}
+          WARMUP: ${{ inputs.previous == '' }}
         run: python3 ../compile.py
       - name: Summarize compiler cache
         if: always() && steps.compile.outcome != 'skipped'

@@ -1,7 +1,14 @@
 name: Electron 44.12.2 Intel Metal
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      resume_run:
+        description: "Optional main-branch run ID with a compiler-8-1 checkpoint"
+        type: string
+        default: ''
 permissions:
   contents: read
+  actions: read
 concurrency: electron-intel
 
 jobs:
@@ -9,6 +16,8 @@ jobs:
     uses: ./.github/workflows/part.yml
     with:
       part: 1
+      source_run: ${{ inputs.resume_run }}
+      previous: ${{ inputs.resume_run != '' && 'compiler-8-1' || '' }}
   part2:
     needs: part1
     if: needs.part1.outputs.checkpoint != ''
