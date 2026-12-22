@@ -166,7 +166,7 @@ jobs:
         run: |
           cd out/Testing
           unzip -tq dist.zip
-          lipo -verify_arch x86_64 Electron.app/Contents/MacOS/Electron
+          lipo Electron.app/Contents/MacOS/Electron -verify_arch x86_64
           mv dist.zip electron-v44.12.2-darwin-x64-intel-metal.zip
           shasum -a 256 electron-*.zip > SHA256SUMS
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
