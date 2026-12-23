@@ -1,0 +1,56 @@
+name: Helium 0.23.4.1 Intel Metal libraries
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  angle:
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    env:
+      DEPOT_TOOLS_UPDATE: '0'
+      GIT_TERMINAL_PROMPT: '0'
+      # Chromium 159.0.8154.112 DEPS
+      ANGLE_REVISION: a7c669049dfa4981aa817c3132148d7e765645e2
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Prepare Intel toolchain
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_26.3.app/Contents/Developer
+          xcodebuild -version
+          git clone --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git "$RUNNER_TEMP/depot_tools"
+          echo "$RUNNER_TEMP/depot_tools" >> "$GITHUB_PATH"
+      - name: Fetch standalone ANGLE and apply the Metal patch
+        run: |
+          "$RUNNER_TEMP/depot_tools/ensure_bootstrap"
+          git init angle
+          cd angle
+          git remote add origin https://chromium.googlesource.com/angle/angle.git
+          git fetch --depth 1 origin "$ANGLE_REVISION"
+          git checkout --detach "$ANGLE_REVISION"
+          python3 scripts/bootstrap.py
+          gclient sync --no-history --jobs 8
+          test "$(git rev-parse HEAD)" = "$ANGLE_REVISION"
+          git apply ../macbookpro11_5_metal.patch
+      - name: Build only the Metal libraries
+        working-directory: angle
+        run: |
+          gn gen out/Release --args='is_debug=false is_component_build=false target_cpu="x64" symbol_level=0 angle_enable_metal=true angle_enable_gl=false angle_enable_vulkan=false angle_enable_wgpu=false'
+          autoninja -C out/Release libEGL libGLESv2
+          cd out/Release
+          for lib in libEGL.dylib libGLESv2.dylib; do
+            lipo "$lib" -verify_arch x86_64
+            otool -L "$lib"
+          done
+          shasum -a 256 libEGL.dylib libGLESv2.dylib > SHA256SUMS
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: helium-angle-159.0.8154.112-x64
+          path: |
+            angle/out/Release/libEGL.dylib
+            angle/out/Release/libGLESv2.dylib
+            angle/out/Release/SHA256SUMS
+            angle/LICENSE
+          if-no-files-found: error
+          retention-days: 3
