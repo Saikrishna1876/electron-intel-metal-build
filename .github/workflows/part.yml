@@ -83,10 +83,10 @@ jobs:
           echo 'de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72  ccache.tgz' | shasum -a 256 -c -
           tar xzf ccache.tgz ccache-4.14.4-darwin/ccache
           echo "$RUNNER_TEMP/ccache-4.14.4-darwin" >> "$GITHUB_PATH"
-      - name: Stage the patch on upstream Electron v44.12.2
+      - name: Stage the patch on upstream Electron v44.13.3
         run: |
-          git clone --depth 1 --branch v44.12.2 https://github.com/electron/electron.git src/electron
-          test "$(git -C src/electron rev-parse HEAD)" = f220772a59c94256c43f3d22af2e4a72667f6452
+          git clone --depth 1 --branch v44.13.3 https://github.com/electron/electron.git src/electron
+          test "$(git -C src/electron rev-parse HEAD)" = d08824bbf911dfe2cb78fde33935b3a2e01ba8a8
           cp macbookpro11_5_metal.patch src/electron/patches/angle/
           echo macbookpro11_5_metal.patch >> src/electron/patches/angle/.patches
           git clone --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git "$RUNNER_TEMP/depot_tools"
@@ -166,13 +166,14 @@ jobs:
         run: |
           cd out/Testing
           unzip -tq dist.zip
+          test "$(unzip -p dist.zip version)" = 44.13.3
           lipo Electron.app/Contents/MacOS/Electron -verify_arch x86_64
-          mv dist.zip electron-v44.12.2-darwin-x64-intel-metal.zip
+          mv dist.zip electron-v44.13.3-darwin-x64-intel-metal.zip
           shasum -a 256 electron-*.zip > SHA256SUMS
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: steps.compile.outputs.resume != 'yes'
         with:
-          name: electron-v44.12.2-darwin-x64-intel-metal
+          name: electron-v44.13.3-darwin-x64-intel-metal
           path: |
             src/out/Testing/electron-*.zip
             src/out/Testing/SHA256SUMS
